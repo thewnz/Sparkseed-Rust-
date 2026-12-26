@@ -476,10 +476,13 @@ pub fn merge_results(rows: Vec<SearchRow>) -> Vec<SearchRow> {
         found.insert(key, merged);
     }
 
-    let mut out: Vec<SearchRow> = found.into_values().collect();
-    out.sort_by(|a, b| {
-        row_authority(b)
-            .cmp(&row_authority(a))
+    let mut scored: Vec<(u32, SearchRow)> = found
+        .into_values()
+        .map(|row| (row_authority(&row), row))
+        .collect();
+    scored.sort_by(|(auth_a, a), (auth_b, b)| {
+        auth_b
+            .cmp(auth_a)
             .then_with(|| {
                 b.citation_count
                     .unwrap_or(0)
@@ -488,7 +491,7 @@ pub fn merge_results(rows: Vec<SearchRow>) -> Vec<SearchRow> {
             .then_with(|| b.year.unwrap_or(0).cmp(&a.year.unwrap_or(0)))
             .then_with(|| a.title.cmp(&b.title))
     });
-    out
+    scored.into_iter().map(|(_, row)| row).collect()
 }
 
 #[cfg(test)]

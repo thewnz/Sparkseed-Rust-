@@ -1,5 +1,6 @@
 // Runtime bridge and rollback switches for Rust core migration phases.
-// Set SPARKSEED_RUST_CORE=0 or SPARKSEED_RUST_SEARCH=0 to force pure-JS execution.
+// Set SPARKSEED_RUST_CORE=0, SPARKSEED_RUST_SEARCH=0, or SPARKSEED_RUST_FIGURE=0
+// to force pure-JS execution.
 
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
@@ -10,6 +11,10 @@ export function isRustCoreEnabled(env = process.env) {
 
 export function isRustSearchEnabled(env = process.env) {
   return isRustCoreEnabled(env) && env?.SPARKSEED_RUST_SEARCH !== '0';
+}
+
+export function isRustFigureEnabled(env = process.env) {
+  return isRustCoreEnabled(env) && env?.SPARKSEED_RUST_FIGURE !== '0';
 }
 
 export function locateRustCoreCli(env = process.env) {
@@ -38,6 +43,17 @@ export function getRustCoreStatus(env = process.env) {
 
 export function getRustSearchStatus(env = process.env) {
   const enabled = isRustSearchEnabled(env);
+  const cliPath = enabled ? locateRustCoreCli(env) : null;
+  return {
+    enabled,
+    available: Boolean(cliPath),
+    cliPath,
+    mode: enabled && cliPath ? 'rust' : 'js-fallback',
+  };
+}
+
+export function getRustFigureStatus(env = process.env) {
+  const enabled = isRustFigureEnabled(env);
   const cliPath = enabled ? locateRustCoreCli(env) : null;
   return {
     enabled,

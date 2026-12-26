@@ -3,6 +3,10 @@
 use std::env;
 use std::time::Instant;
 
+use sparkseed_core::layout::{
+    Rect, Segment, count_label_stroke_collisions, count_overlaps, resolve_label_overlaps,
+    wrap_flow_node_label,
+};
 use sparkseed_core::ranking::{RankPaper, rank_papers_heuristic};
 use sparkseed_core::search::{
     SearchRow, clean_arxiv, clean_doi, is_blocked_pirate_url, is_trusted_oa_pdf_url, merge_results,
@@ -319,16 +323,94 @@ fn run_parity() {
     println!("[{}]", items.join(","));
 }
 
+fn build_layout_scene() -> (Vec<Rect>, Vec<Segment>) {
+    let rects = (0..300)
+        .map(|i| Rect {
+            x: ((i * 37) % 900) as f64,
+            y: ((i * 19) % 520) as f64,
+            w: (72 + (i % 4) * 12) as f64,
+            h: 18.0,
+        })
+        .collect();
+    let segs = (0..40)
+        .map(|i| Segment {
+            x1: 0.0,
+            y1: ((i * 15) % 600) as f64,
+            x2: 1000.0,
+            y2: (((i * 23) + 60) % 600) as f64,
+        })
+        .collect();
+    (rects, segs)
+}
+
+fn run_bench_layout() {
+    let (rects, segs) = build_layout_scene();
+    // Warmup
+    let _ = count_overlaps(&rects[..30], 0.0);
+    let _ = count_label_stroke_collisions(&rects[..30], &segs[..10]);
+
+    let mut samples = Vec::with_capacity(10);
+    let mut overlaps = 0usize;
+    let mut collisions = 0usize;
+    for _ in 0..10 {
+        let t0 = Instant::now();
+        overlaps = count_overlaps(&rects, 0.0);
+        collisions = count_label_stroke_collisions(&rects, &segs);
+        samples.push(t0.elapsed().as_secs_f64() * 1000.0);
+    }
+    samples.sort_by(f64::total_cmp);
+
+    let (_, remaining) = resolve_label_overlaps(&rects[..40], 600.0, 2.0, 30);
+    println!(
+        "{{\"phase\":\"phase-3-rust\",\"geometry_qa_300x40\":{{\"p50_ms\":{:.3},\"p95_ms\":{:.3},\"min_ms\":{:.3},\"max_ms\":{:.3}}},\"overlaps\":{},\"collisions\":{},\"resolved_40_remaining\":{}}}",
+        percentile(&samples, 50.0),
+        percentile(&samples, 95.0),
+        samples[0],
+        samples[samples.len() - 1],
+        overlaps,
+        collisions,
+        remaining
+    );
+}
+
+fn run_parity_layout() {
+    let samples = [
+        "多模态表征对齐 Multimodal Alignment Pipeline",
+        "Sparse Attention with Retrieval-Augmented Synthesis",
+        "图推理与跨模态证据核验",
+        "Supercalifragilisticexpialidocious",
+    ];
+    let wrapped: Vec<String> = samples
+        .iter()
+        .map(|s| {
+            let lines: Vec<String> = wrap_flow_node_label(s, 96.0, 12.0)
+                .into_iter()
+                .map(|l| format!("\"{}\"", l.replace('\\', "\\\\").replace('"', "\\\"")))
+                .collect();
+            format!("[{}]", lines.join(","))
+        })
+        .collect();
+    let (rects, segs) = build_layout_scene();
+    let overlaps = count_overlaps(&rects, 0.0);
+    let collisions = count_label_stroke_collisions(&rects, &segs);
+    println!(
+        "{{\"wrapped\":[{}],\"overlaps\":{overlaps},\"collisions\":{collisions}}}",
+        wrapped.join(",")
+    );
+}
+
 fn main() {
     let arg = env::args().nth(1).unwrap_or_else(|| "--bench".to_string());
     match arg.as_str() {
         "--bench" => run_bench(),
         "--bench-search" => run_bench_search(),
+        "--bench-layout" => run_bench_layout(),
         "--parity" => run_parity(),
         "--parity-search" => run_parity_search(),
+        "--parity-layout" => run_parity_layout(),
         _ => {
             eprintln!(
-                "Usage: sparkseed-core-cli [--bench|--bench-search|--parity|--parity-search]"
+                "Usage: sparkseed-core-cli [--bench|--bench-search|--bench-layout|--parity|--parity-search|--parity-layout]"
             );
             std::process::exit(2);
         }
