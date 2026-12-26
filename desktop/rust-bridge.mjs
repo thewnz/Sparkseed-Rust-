@@ -23,6 +23,7 @@ export function locateRustCoreCli(env = process.env) {
   }
   const exe = process.platform === 'win32' ? 'sparkseed-core-cli.exe' : 'sparkseed-core-cli';
   const candidates = [
+    process.resourcesPath ? join(process.resourcesPath, exe) : '',
     env?.CARGO_TARGET_DIR ? join(env.CARGO_TARGET_DIR, 'release', exe) : '',
     env?.LOCALAPPDATA ? join(env.LOCALAPPDATA, 'sparkseed-rust-target', 'release', exe) : '',
     join(process.cwd(), 'target', 'release', exe),

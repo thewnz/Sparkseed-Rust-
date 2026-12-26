@@ -63,11 +63,11 @@
     "vite": "^8.3.8"
   },
   "build": {
-    "appId": "com.sparkseed.recorder",
-    "productName": "Sparkseed",
+    "appId": "com.sparkseed.rust",
+    "productName": "Sparkseed Rust",
     "copyright": "Sparkseed",
     "directories": {
-      "output": "安装包/Sparkseed-0.7.4",
+      "output": "安装包-Rust/Sparkseed-Rust-0.7.4",
       "buildResources": "build"
     },
     "files": [
@@ -92,6 +92,10 @@
       "en-US"
     ],
     "extraResources": [
+      {
+        "from": "build/bin/sparkseed-core-cli.exe",
+        "to": "sparkseed-core-cli.exe"
+      },
       {
         "from": "public/brand-mark.png",
         "to": "brand-mark.png"
@@ -126,7 +130,7 @@
       ],
       "icon": "build/icon.ico",
       "signExecutable": false,
-      "artifactName": "Sparkseed-0.7.4.${ext}"
+      "artifactName": "Sparkseed-Rust-0.7.4.${ext}"
     },
     "nsis": {
       "oneClick": false,
@@ -134,7 +138,7 @@
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
-      "shortcutName": "Sparkseed",
+      "shortcutName": "Sparkseed Rust",
       "installerIcon": "build/icon.ico",
       "uninstallerIcon": "build/icon.ico",
       "installerHeaderIcon": "build/icon.ico",
@@ -145,7 +149,7 @@
       "icon": "build/icon.png",
       "category": "public.app-category.productivity",
       "identity": null,
-      "artifactName": "Sparkseed-${version}-mac-${arch}.${ext}",
+      "artifactName": "Sparkseed-Rust-${version}-mac-${arch}.${ext}",
       "target": [
         {
           "target": "dmg",
