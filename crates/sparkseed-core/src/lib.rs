@@ -1,6 +1,11 @@
 //! Core pure-Rust engine for Sparkseed.
 //!
-//! Phase 0 establishes the workspace boundary and baseline invariants.
+//! Phase 1 implements SSRF/path-sandbox security guards, venue tier
+//! classification & authority scoring, and heuristic relevance ranking.
+
+pub mod ranking;
+pub mod security;
+pub mod venue;
 
 /// Returns the crate baseline version synchronized with `package.json`.
 pub fn core_version() -> &'static str {
