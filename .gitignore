@@ -25,3 +25,4 @@ artifacts/*.log
 # 真实论文面板压力测试含第三方图像，仅本地复核。
 artifacts/style-benchmark/archetype-grid-real.*
 artifacts/style-benchmark/layout-*.jpg
+target/
