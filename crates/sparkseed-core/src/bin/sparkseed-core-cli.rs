@@ -1,9 +1,13 @@
-//! Minimal zero-dependency CLI for Phase 1 benchmarking and parity testing.
+//! Minimal zero-dependency CLI for Phase 1–2 benchmarking and parity testing.
 
 use std::env;
 use std::time::Instant;
 
 use sparkseed_core::ranking::{RankPaper, rank_papers_heuristic};
+use sparkseed_core::search::{
+    SearchRow, clean_arxiv, clean_doi, is_blocked_pirate_url, is_trusted_oa_pdf_url, merge_results,
+    validate_download_url,
+};
 use sparkseed_core::security::{is_private_host, validate_web_url};
 use sparkseed_core::venue::{AuthorityInput, classify_venue_tier, compute_authority_score};
 
@@ -57,7 +61,6 @@ fn run_bench() {
         })
         .collect();
 
-    // Warmup
     let _ = classify_venue_tier("Nature");
     let _ = rank_papers_heuristic(&papers[..20], "multimodal graph reasoning");
 
@@ -91,6 +94,162 @@ fn run_bench() {
         samples[0],
         samples[samples.len() - 1],
         checksum
+    );
+}
+
+fn build_synthetic_search_rows() -> Vec<SearchRow> {
+    let sources = [
+        "openalex",
+        "crossref",
+        "semantic",
+        "pubmed",
+        "europepmc",
+        "dblp",
+        "doaj",
+        "openaire",
+        "arxiv",
+        "openreview",
+        "biorxiv",
+        "hal",
+        "datacite",
+        "zenodo",
+        "eric",
+        "plos",
+        "core",
+        "web",
+    ];
+    let venues = [
+        "Nature",
+        "NeurIPS",
+        "ICLR",
+        "CVPR",
+        "Bioinformatics",
+        "arXiv",
+        "Science Advances",
+        "Frontiers in Plant Science",
+    ];
+    (0..1800)
+        .map(|i| {
+            let group = i % 600;
+            let src = sources[i % sources.len()];
+            let has_doi = group % 3 != 2;
+            let is_oa = i % 2 == 0;
+            SearchRow {
+                title: format!("Synthetic Multimodal Graph Study {group}"),
+                abstract_text: if i % 4 == 0 {
+                    "Extended synthetic abstract covering sparse attention, cross-modal grounding, and reproducible benchmarks.".to_string()
+                } else {
+                    "Short abstract.".to_string()
+                },
+                authors: vec![format!("Author A{group}"), format!("Author B{}", group % 40)],
+                doi: if has_doi {
+                    format!("10.1000/sparkseed.{group}")
+                } else {
+                    String::new()
+                },
+                arxiv: if !has_doi {
+                    format!("2401.{:05}", group)
+                } else {
+                    String::new()
+                },
+                venue: venues[group % venues.len()].to_string(),
+                year: Some(2018 + (group as i32 % 8)),
+                url: format!("https://example.org/paper/{group}"),
+                pdf_url: if i % 11 == 0 {
+                    format!("https://sci-hub.se/10.1000/sparkseed.{group}")
+                } else if is_oa {
+                    format!("https://arxiv.org/pdf/2401.{:05}.pdf", group)
+                } else {
+                    String::new()
+                },
+                open_access: is_oa,
+                citation_count: Some(((i * 13) % 900) as u32),
+                source: src.to_string(),
+                sources: vec![src.to_string()],
+                ..Default::default()
+            }
+        })
+        .collect()
+}
+
+fn run_bench_search() {
+    let base = build_synthetic_search_rows();
+    // Warmup
+    let _ = merge_results(base[..60].to_vec());
+
+    let mut samples = Vec::with_capacity(10);
+    let mut merged_len = 0usize;
+    let mut top_cite = 0u32;
+    for _ in 0..10 {
+        let input = base.clone();
+        let t0 = Instant::now();
+        let merged = merge_results(input);
+        samples.push(t0.elapsed().as_secs_f64() * 1000.0);
+        merged_len = merged.len();
+        top_cite = merged.first().and_then(|r| r.citation_count).unwrap_or(0);
+    }
+
+    samples.sort_by(f64::total_cmp);
+    println!(
+        "{{\"phase\":\"phase-2-rust\",\"merge_1800_rows\":{{\"p50_ms\":{:.3},\"p95_ms\":{:.3},\"min_ms\":{:.3},\"max_ms\":{:.3}}},\"merged_count\":{},\"top_citation\":{}}}",
+        percentile(&samples, 50.0),
+        percentile(&samples, 95.0),
+        samples[0],
+        samples[samples.len() - 1],
+        merged_len,
+        top_cite
+    );
+}
+
+fn run_parity_search() {
+    let urls = [
+        ("https://arxiv.org/pdf/2401.00001.pdf", true, false, true),
+        ("https://sci-hub.se/10.1000/abc", false, true, false),
+        ("https://libgen.is/paper.pdf", false, true, false),
+        (
+            "https://files.eric.ed.gov/fulltext/ED1.pdf",
+            true,
+            false,
+            true,
+        ),
+        ("http://127.0.0.1:8080/a.pdf", false, false, false),
+        ("https://169.254.169.254/latest", false, false, false),
+        ("https://[::ffff:127.0.0.1]/a.pdf", false, false, false),
+        ("https://user:pass@arxiv.org/a.pdf", false, false, true),
+        ("https://example.org/paper.pdf", true, false, false),
+    ];
+
+    let mut out = Vec::new();
+    for (url, exp_dl, exp_pirate, exp_oa) in urls {
+        let dl_ok = validate_download_url(url).is_ok();
+        let pirate = is_blocked_pirate_url(url);
+        let oa = is_trusted_oa_pdf_url(url);
+        if dl_ok != exp_dl || pirate != exp_pirate || oa != exp_oa {
+            eprintln!("SEARCH_PARITY_FAIL url={url} dl={dl_ok} pirate={pirate} oa={oa}");
+            std::process::exit(1);
+        }
+        out.push(format!(
+            "{{\"url\":\"{url}\",\"downloadOk\":{dl_ok},\"pirate\":{pirate},\"trustedOa\":{oa}}}"
+        ));
+    }
+
+    if clean_doi("https://doi.org/10.1038/NATURE12373") != "10.1038/nature12373"
+        || clean_arxiv("https://arxiv.org/pdf/2401.12345.pdf") != "2401.12345"
+    {
+        eprintln!("SEARCH_PARITY_FAIL id normalization");
+        std::process::exit(1);
+    }
+
+    let merged = merge_results(build_synthetic_search_rows());
+    let first = &merged[0];
+    println!(
+        "{{\"urls\":[{}],\"mergedCount\":{},\"topTitle\":\"{}\",\"topVenue\":\"{}\",\"topCitations\":{},\"topSourcesCount\":{}}}",
+        out.join(","),
+        merged.len(),
+        first.title,
+        first.venue,
+        first.citation_count.unwrap_or(0),
+        first.sources.len()
     );
 }
 
@@ -164,9 +323,13 @@ fn main() {
     let arg = env::args().nth(1).unwrap_or_else(|| "--bench".to_string());
     match arg.as_str() {
         "--bench" => run_bench(),
+        "--bench-search" => run_bench_search(),
         "--parity" => run_parity(),
+        "--parity-search" => run_parity_search(),
         _ => {
-            eprintln!("Usage: sparkseed-core-cli [--bench|--parity]");
+            eprintln!(
+                "Usage: sparkseed-core-cli [--bench|--bench-search|--parity|--parity-search]"
+            );
             std::process::exit(2);
         }
     }

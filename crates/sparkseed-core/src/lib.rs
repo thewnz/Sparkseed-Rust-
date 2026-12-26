@@ -1,9 +1,11 @@
 //! Core pure-Rust engine for Sparkseed.
 //!
-//! Phase 1 implements SSRF/path-sandbox security guards, venue tier
-//! classification & authority scoring, and heuristic relevance ranking.
+//! Phase 1–2 implement SSRF/path-sandbox security guards, venue tier
+//! classification & authority scoring, heuristic relevance ranking, and
+//! multi-source search normalization/deduplication & download URL guards.
 
 pub mod ranking;
+pub mod search;
 pub mod security;
 pub mod venue;
 
