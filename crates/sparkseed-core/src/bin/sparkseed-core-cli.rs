@@ -7,12 +7,18 @@ use sparkseed_core::layout::{
     Rect, Segment, count_label_stroke_collisions, count_overlaps, resolve_label_overlaps,
     wrap_flow_node_label,
 };
+use sparkseed_core::markdown::{
+    extract_headings, extract_inline_tags, extract_wiki_links, toggle_checkbox_at_line,
+};
 use sparkseed_core::ranking::{RankPaper, rank_papers_heuristic};
 use sparkseed_core::search::{
     SearchRow, clean_arxiv, clean_doi, is_blocked_pirate_url, is_trusted_oa_pdf_url, merge_results,
     validate_download_url,
 };
 use sparkseed_core::security::{is_private_host, validate_web_url};
+use sparkseed_core::text::{
+    escape_svg_text, is_secret_key, strip_thinking_blocks, svg_has_xss_risk,
+};
 use sparkseed_core::venue::{AuthorityInput, classify_venue_tier, compute_authority_score};
 
 fn percentile(sorted: &[f64], p: f64) -> f64 {
@@ -399,18 +405,144 @@ fn run_parity_layout() {
     );
 }
 
+fn json_escape(s: &str) -> String {
+    s.replace('\\', "\\\\")
+        .replace('"', "\\\"")
+        .replace('\n', "\\n")
+        .replace('\r', "\\r")
+}
+
+fn run_bench_text() {
+    let mut big_md = String::new();
+    for i in 0..120 {
+        big_md.push_str(&format!(
+            "## Section {i}\nBody referencing [[Paper {}]] and [[实验-{}|Exp {i}]] #topic_{} #112233\n- [ ] Verify baseline metric\n```js\n# comment inside code\n```\n",
+            i % 20,
+            i % 10,
+            i % 8
+        ));
+    }
+    let thinking_blob = format!(
+        "<think>{}</think>Clean verified answer with [[Ref A]].",
+        "internal reasoning step ".repeat(60)
+    );
+
+    // Warmup
+    let _ = extract_headings(&big_md);
+    let _ = extract_wiki_links(&big_md);
+    let _ = strip_thinking_blocks(&thinking_blob);
+
+    let mut samples = Vec::with_capacity(10);
+    let mut checksum = 0usize;
+    for _ in 0..10 {
+        let t0 = Instant::now();
+        for _ in 0..20 {
+            checksum += extract_headings(&big_md).len();
+            checksum += extract_wiki_links(&big_md).len();
+            checksum += extract_inline_tags(&big_md).len();
+        }
+        for _ in 0..200 {
+            checksum += strip_thinking_blocks(&thinking_blob).len();
+        }
+        samples.push(t0.elapsed().as_secs_f64() * 1000.0);
+    }
+    samples.sort_by(f64::total_cmp);
+
+    println!(
+        "{{\"phase\":\"phase-4-rust\",\"text_and_markdown_batch\":{{\"p50_ms\":{:.3},\"p95_ms\":{:.3},\"min_ms\":{:.3},\"max_ms\":{:.3}}},\"checksum\":{checksum}}}",
+        percentile(&samples, 50.0),
+        percentile(&samples, 95.0),
+        samples[0],
+        samples[samples.len() - 1],
+    );
+}
+
+fn run_parity_text() {
+    let secret_cases = [
+        ("apiKey", true),
+        ("openaiApiKey", true),
+        ("accessToken", true),
+        ("clientSecret", true),
+        ("password", true),
+        ("Authorization", true),
+        ("x-api-key", true),
+        ("hasKey", false),
+        ("hasToken", false),
+        ("sortKey", false),
+        ("publicKey", false),
+        ("keyboard", false),
+    ];
+    for (k, exp) in secret_cases {
+        if is_secret_key(k) != exp {
+            eprintln!("TEXT_PARITY_FAIL secret_key={k}");
+            std::process::exit(1);
+        }
+    }
+    if !svg_has_xss_risk("<svg><script>alert(1)</script></svg>")
+        || escape_svg_text("<a>&\"'</a>") != "&lt;a&gt;&amp;&quot;&apos;&lt;/a&gt;"
+    {
+        eprintln!("TEXT_PARITY_FAIL svg_xss");
+        std::process::exit(1);
+    }
+
+    let sample_md = [
+        "# Research Overview",
+        "See [[Paper A]] and [[paper a|Alias]] plus [[实验记录|Exp]] #research #ff00aa #多模态",
+        "```md",
+        "# Ignored Code Heading",
+        "[[Ignored Link]] #ignored",
+        "```",
+        "## Experiments ##",
+        "- [ ] run bench",
+        "* [X] done",
+    ]
+    .join("\n");
+
+    let headings: Vec<String> = extract_headings(&sample_md)
+        .into_iter()
+        .map(|h| {
+            format!(
+                "\"{}\"",
+                json_escape(&format!("{}:{}:{}", h.level, h.text, h.line))
+            )
+        })
+        .collect();
+    let links: Vec<String> = extract_wiki_links(&sample_md)
+        .into_iter()
+        .map(|l| format!("\"{}\"", json_escape(&format!("{}|{}", l.target, l.alias))))
+        .collect();
+    let tags: Vec<String> = extract_inline_tags(&sample_md)
+        .into_iter()
+        .map(|t| format!("\"{}\"", json_escape(&t)))
+        .collect();
+    let toggled = json_escape(&toggle_checkbox_at_line(&sample_md, 7));
+    let stripped = json_escape(&strip_thinking_blocks(
+        "<think>hidden</think><THINKING>chain</THINKING>Final result",
+    ));
+
+    println!(
+        "{{\"secretKeysChecked\":{},\"headings\":[{}],\"links\":[{}],\"tags\":[{}],\"toggled\":\"{toggled}\",\"stripped\":\"{stripped}\"}}",
+        secret_cases.len(),
+        headings.join(","),
+        links.join(","),
+        tags.join(",")
+    );
+}
+
 fn main() {
     let arg = env::args().nth(1).unwrap_or_else(|| "--bench".to_string());
     match arg.as_str() {
         "--bench" => run_bench(),
         "--bench-search" => run_bench_search(),
         "--bench-layout" => run_bench_layout(),
+        "--bench-text" => run_bench_text(),
         "--parity" => run_parity(),
         "--parity-search" => run_parity_search(),
         "--parity-layout" => run_parity_layout(),
+        "--parity-text" => run_parity_text(),
         _ => {
             eprintln!(
-                "Usage: sparkseed-core-cli [--bench|--bench-search|--bench-layout|--parity|--parity-search|--parity-layout]"
+                "Usage: sparkseed-core-cli [--bench|--bench-search|--bench-layout|--bench-text|--parity|--parity-search|--parity-layout|--parity-text]"
             );
             std::process::exit(2);
         }
